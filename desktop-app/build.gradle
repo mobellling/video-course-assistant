@@ -1,0 +1,68 @@
+plugins {
+    id 'application'
+}
+
+group = 'com.coursehelper'
+version = '1.0.0'
+
+repositories {
+    maven { url 'https://maven.aliyun.com/repository/public' }
+    mavenCentral()
+}
+
+def osName = System.getProperty('os.name').toLowerCase()
+def osArch = System.getProperty('os.arch').toLowerCase()
+def jfxPlatform = 'win'
+if (osName.contains('mac')) {
+    jfxPlatform = (osArch.contains('aarch64') || osArch.contains('arm')) ? 'mac-aarch64' : 'mac'
+} else if (osName.contains('linux')) {
+    jfxPlatform = (osArch.contains('aarch64') || osArch.contains('arm')) ? 'linux-aarch64' : 'linux'
+}
+
+def jfxVersion = '21.0.6'
+
+dependencies {
+    implementation "org.openjfx:javafx-base:${jfxVersion}:${jfxPlatform}"
+    implementation "org.openjfx:javafx-graphics:${jfxVersion}:${jfxPlatform}"
+    implementation "org.openjfx:javafx-controls:${jfxVersion}:${jfxPlatform}"
+
+    implementation 'org.java-websocket:Java-WebSocket:1.5.7'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.18.2'
+    implementation 'org.slf4j:slf4j-simple:2.0.16'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+application {
+    mainClass = 'com.coursehelper.Launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('run') {
+    jvmArgs = ['-Dfile.encoding=UTF-8', '-Djava.net.useSystemProxies=true']
+}
+
+sourceSets {
+    regression {
+        compileClasspath += sourceSets.main.output + configurations.runtimeClasspath
+        runtimeClasspath += sourceSets.main.output + configurations.runtimeClasspath
+    }
+}
+
+tasks.register('reviewRegressionChecks', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.regression.runtimeClasspath
+    mainClass = 'com.coursehelper.ReviewRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+}
+
+tasks.named('check') {
+    dependsOn 'reviewRegressionChecks'
+}

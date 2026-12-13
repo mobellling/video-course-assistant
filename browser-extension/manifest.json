@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "课程视频自动切换助手 (Browser Bridge)",
+  "version": "1.0.0",
+  "minimum_chrome_version": "120",
+  "description": "与 Java 桌面软件联动，识别视频播放状态、课程目录与弹出答题窗口，播完自动切换下一集。",
+  "permissions": [
+    "storage",
+    "tabs",
+    "alarms",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "课程视频助手"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

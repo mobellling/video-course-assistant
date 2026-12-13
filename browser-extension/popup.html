@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>课程视频助手</title>
+  <style>
+    body {
+      width: 300px;
+      margin: 0;
+      padding: 14px;
+      font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      font-size: 13px;
+      color: #1e293b;
+      background: #f8fafc;
+    }
+    h3 {
+      margin: 0 0 10px 0;
+      font-size: 15px;
+    }
+    .status {
+      padding: 8px 10px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      font-weight: bold;
+    }
+    .online { background: #dcfce7; color: #15803d; }
+    .offline { background: #fee2e2; color: #b91c1c; }
+    .card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .label { color: #64748b; font-size: 12px; margin-bottom: 4px; }
+    .tab-title {
+      font-size: 12px;
+      word-break: break-all;
+      margin-bottom: 8px;
+    }
+    .row { display: flex; gap: 6px; align-items: center; }
+    input[type="number"] {
+      flex: 1;
+      padding: 5px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+    }
+    input[type="password"] {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 5px 8px;
+      margin: 4px 0 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+    }
+    button {
+      padding: 6px 10px;
+      border: none;
+      border-radius: 6px;
+      background: #2563eb;
+      color: #fff;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    button.secondary {
+      background: #e2e8f0;
+      color: #334155;
+    }
+    button:hover { opacity: 0.92; }
+  </style>
+</head>
+<body>
+  <h3>课程视频自动切换助手</h3>
+  <div id="statusBox" class="status offline">正在检查桌面软件连接...</div>
+
+  <div class="card">
+    <div class="label">当前监控标签页</div>
+    <div id="tabTitle" class="tab-title">自动识别含视频的标签页</div>
+    <div class="row">
+      <button id="pinBtn">绑定当前标签页</button>
+      <button id="unpinBtn" class="secondary">恢复自动识别</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <label class="label" for="pairingKey">浏览器配对密钥</label>
+    <input id="pairingKey" type="password" autocomplete="off" placeholder="从桌面设置复制配对密钥" />
+    <label class="label" for="portInput">Java 桌面端 WebSocket 端口</label>
+    <div class="row">
+      <input id="portInput" type="number" min="1024" max="65535" value="18765" />
+      <button id="savePortBtn">保存重连</button>
+    </div>
+    <div id="connectionError" role="status"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
