@@ -1,5 +1,5 @@
 .app-root {
-    -fx-font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    -fx-font-family: "Microsoft YaHei UI";
     -fx-font-size: 13px;
     -fx-background-color: #f4f6f9;
 }
@@ -83,31 +83,53 @@
     -fx-font-weight: bold;
 }
 
-.btn-primary {
-    -fx-background-color: #2563eb;
-    -fx-text-fill: white;
-    -fx-font-weight: bold;
-    -fx-background-radius: 6;
-    -fx-padding: 6 14 6 14;
-}
-
-.btn-primary:hover {
-    -fx-background-color: #1d4ed8;
-}
-
-.btn-accent {
-    -fx-background-color: #7c3aed;
-    -fx-text-fill: white;
-    -fx-font-weight: bold;
-    -fx-background-radius: 6;
-    -fx-padding: 6 14 6 14;
-}
-
-.btn-accent:hover {
-    -fx-background-color: #6d28d9;
-}
-
 .log-area {
-    -fx-font-family: "Consolas", "Microsoft YaHei UI", monospace;
+    -fx-font-family: "Microsoft YaHei UI";
     -fx-font-size: 12px;
 }
+
+
+.tab-pane > .tab-header-area > .tab-header-background { -fx-background-color: white; }
+.tab-pane > .tab-header-area { -fx-padding: 4 16 0 16; }
+.tab-pane > .tab-header-area .tab {
+    -fx-background-color: white;
+    -fx-padding: 8 18 10 18;
+}
+.tab-pane > .tab-header-area .tab:selected {
+    -fx-border-color: transparent transparent #2563eb transparent;
+    -fx-border-width: 0 0 3 0;
+    -fx-padding: 8 18 7 18;
+}
+.tab:selected .tab-label { -fx-text-fill: #1846ae; -fx-font-weight: bold; }
+.scroll-pane, .scroll-pane > .viewport { -fx-background-color: #f4f6f9; }
+.button {
+    -fx-cursor: hand;
+    -fx-background-color: #e8eef8;
+    -fx-background-radius: 6;
+    -fx-text-fill: #244574;
+    -fx-padding: 6 12;
+}
+.button:hover { -fx-background-color: #dbeafe; }
+.button:focused { -fx-effect: dropshadow(gaussian, #639ffd, 5, 0.4, 0, 0); }
+.button.btn-primary { -fx-font-weight: bold; -fx-background-color: #2563eb; -fx-text-fill: white; }
+.button.btn-primary:hover { -fx-background-color: #1d4ed8; }
+.button.btn-accent { -fx-background-color: #7c3aed; -fx-text-fill: white; }
+.button.btn-accent:hover { -fx-background-color: #6d28d9; }
+
+.guide-banner {
+    -fx-background-color: linear-gradient(to right, #15356f, #2257bb);
+    -fx-background-radius: 12;
+    -fx-padding: 18 24;
+}
+.guide-title { -fx-font-size: 22px; -fx-font-weight: bold; -fx-text-fill: white; }
+.guide-hint { -fx-text-fill: #e1edff; }
+.guide-copy { -fx-text-fill: #475569; -fx-line-spacing: 3; }
+.guide-number { -fx-background-radius: 17; -fx-font-size: 16px; -fx-font-weight: bold; }
+.guide-action {
+    -fx-background-radius: 7;
+    -fx-padding: 9 16;
+    -fx-background-color: white;
+    -fx-text-fill: #1846ae;
+    -fx-font-weight: bold;
+}
+.guide-action:hover { -fx-background-color: #dbeafe; }

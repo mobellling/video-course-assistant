@@ -6,12 +6,6 @@ group = 'com.coursehelper'
 version = '1.2.0'
 
 repositories {
-    if (file('../.packaging/maven').isDirectory()) {
-        maven {
-            url = uri('../.packaging/maven')
-            content { includeModule 'org.jsoup', 'jsoup' }
-        }
-    }
     maven { url 'https://maven.aliyun.com/repository/public' }
     mavenCentral()
 }
@@ -28,7 +22,8 @@ if (osName.contains('mac')) {
 def jfxVersion = '21.0.6'
 
 dependencies {
-    implementation 'org.jsoup:jsoup:1.21.2'
+    // Share the same offline HTML parser with the IDE and the portable build.
+    implementation files('libs/jsoup-1.21.2.jar')
     implementation "org.openjfx:javafx-base:${jfxVersion}:${jfxPlatform}"
     implementation "org.openjfx:javafx-graphics:${jfxVersion}:${jfxPlatform}"
     implementation "org.openjfx:javafx-controls:${jfxVersion}:${jfxPlatform}"

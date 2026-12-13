@@ -70,7 +70,7 @@ echo location of your Java installation. 1>&2
 :execute
 @rem Setup the command line
 
-set CLASSPATH=%APP_HOME%\lib\video-course-assistant-1.0.0.jar;%APP_HOME%\lib\javafx-controls-21.0.6-win.jar;%APP_HOME%\lib\javafx-graphics-21.0.6.jar;%APP_HOME%\lib\javafx-graphics-21.0.6-win.jar;%APP_HOME%\lib\javafx-base-21.0.6.jar;%APP_HOME%\lib\javafx-base-21.0.6-win.jar;%APP_HOME%\lib\Java-WebSocket-1.5.7.jar;%APP_HOME%\lib\jackson-annotations-2.18.2.jar;%APP_HOME%\lib\jackson-core-2.18.2.jar;%APP_HOME%\lib\jackson-databind-2.18.2.jar;%APP_HOME%\lib\slf4j-simple-2.0.16.jar;%APP_HOME%\lib\slf4j-api-2.0.16.jar
+set CLASSPATH=%APP_HOME%\lib\video-course-assistant-1.2.0.jar;%APP_HOME%\lib\jsoup-1.21.2.jar;%APP_HOME%\lib\javafx-controls-21.0.6-win.jar;%APP_HOME%\lib\javafx-graphics-21.0.6.jar;%APP_HOME%\lib\javafx-graphics-21.0.6-win.jar;%APP_HOME%\lib\javafx-base-21.0.6.jar;%APP_HOME%\lib\javafx-base-21.0.6-win.jar;%APP_HOME%\lib\Java-WebSocket-1.5.7.jar;%APP_HOME%\lib\jackson-annotations-2.18.2.jar;%APP_HOME%\lib\jackson-core-2.18.2.jar;%APP_HOME%\lib\jackson-databind-2.18.2.jar;%APP_HOME%\lib\slf4j-simple-2.0.16.jar;%APP_HOME%\lib\slf4j-api-2.0.16.jar
 
 
 @rem Execute video-course-assistant
