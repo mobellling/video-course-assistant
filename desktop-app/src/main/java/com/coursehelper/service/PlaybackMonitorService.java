@@ -92,6 +92,11 @@ public class PlaybackMonitorService {
     private Consumer<PlaybackStatus> statusListener;
     private Consumer<String> logListener;
     private Consumer<Boolean> connectionListener;
+    private Runnable startupFailure;
+
+    public void setStartupFailure(Runnable listener) {
+        startupFailure = listener;
+    }
     private Consumer<String> quizBannerListener;
     private Runnable rulesChangedListener;
 
@@ -127,6 +132,9 @@ public class PlaybackMonitorService {
             int port = configStore.getConfig().getWsPort();
             BridgeWebSocketServer server = new BridgeWebSocketServer(port, configStore.getPairingKey());
             server.setLogListener(this::emitLog);
+            server.setStartupFailure(() -> {
+                if (wsServer == server && startupFailure != null) startupFailure.run();
+            });
             server.setConnectionListener(connected -> {
                 if (wsServer != server) return;
                 if (connectionListener != null) connectionListener.accept(connected);

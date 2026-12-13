@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'com.coursehelper'
-version = '1.0.0'
+version = '1.1.0'
 
 repositories {
     maven { url 'https://maven.aliyun.com/repository/public' }
@@ -65,4 +65,42 @@ tasks.register('reviewRegressionChecks', JavaExec) {
 
 tasks.named('check') {
     dependsOn 'reviewRegressionChecks'
+}
+
+if (providers.gradleProperty('portableBuild').isPresent()) {
+    layout.buildDirectory.set(file('../.packaging/build'))
+}
+
+tasks.register('windowsImage', Exec) {
+    dependsOn 'installDist', 'check'
+    def jdk = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath
+    def libs = tasks.installDist.destinationDir.toPath().resolve('lib')
+    def dest = layout.buildDirectory.dir('windows').get().asFile
+    def image = new File(dest, 'CourseAssistant')
+    inputs.dir(libs.toFile())
+    inputs.files('../README.md', '../ARCHITECTURE.md')
+    inputs.dir('../browser-extension')
+    inputs.file('src/main/resources/course.ico')
+    outputs.dir(image)
+    doFirst {
+        project.delete(image)
+        commandLine jdk.file('bin/jpackage.exe').asFile, '--type', 'app-image',
+            '--name', 'CourseAssistant', '--dest', dest, '--input', libs.toString(),
+            '--main-jar', tasks.jar.archiveFileName.get(), '--main-class', application.mainClass.get(),
+            '--app-version', project.version, '--java-options', '-Dfile.encoding=UTF-8',
+            '--java-options', '-Djava.net.useSystemProxies=true',
+            '--add-modules', 'java.se,jdk.crypto.ec,jdk.unsupported,jdk.charsets,jdk.localedata',
+            '--icon', file('src/main/resources/course.ico')
+    }
+    doLast {
+        project.copy {
+            from '../README.md', '../ARCHITECTURE.md'
+            into image
+        }
+        project.copy {
+            from '../browser-extension'
+            into new File(image, 'browser-extension')
+            include '*.js', '*.html', 'manifest.json'
+        }
+    }
 }

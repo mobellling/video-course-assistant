@@ -14,8 +14,8 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Parent;
 import javafx.scene.control.*;
-import javafx.scene.input.Clipboard;
-import javafx.scene.input.ClipboardContent;
+import javafx.animation.PauseTransition;
+import javafx.util.Duration;
 import javafx.scene.layout.*;
 
 import java.time.LocalTime;
@@ -23,7 +23,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Optional;
 
 /**
- * JavaFX 主界面：包含「实时监控」「站点规则」「AI API 与设置」三个核心面板。
+ * JavaFX 主界面：使用引导、实时监控、站点规则与设置。
  */
 public class MainView {
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -32,6 +32,10 @@ public class MainView {
     private final PlaybackMonitorService monitorService;
     private final AiSelectorService aiSelectorService;
 
+    private SetupGuide guide;
+    private boolean connected;
+    private boolean videoFound;
+    private final PauseTransition staleReport = new PauseTransition(Duration.seconds(12));
     private final BorderPane root = new BorderPane();
 
     // 顶部状态栏控件
@@ -86,7 +90,8 @@ public class MainView {
         Tab rulesTab = new Tab("站点规则", buildRulesTab());
         Tab settingsTab = new Tab("AI API 与设置", buildSettingsTab());
 
-        tabPane.getTabs().addAll(monitorTab, rulesTab, settingsTab);
+        guide = new SetupGuide(configStore, () -> tabPane.getSelectionModel().select(monitorTab));
+        tabPane.getTabs().addAll(new Tab("使用引导", guide), monitorTab, rulesTab, settingsTab);
         root.setCenter(tabPane);
     }
 
@@ -262,7 +267,7 @@ public class MainView {
         timeCol.setCellValueFactory(c -> new SimpleStringProperty(nullToDash(c.getValue().getUpdatedAt())));
         timeCol.setPrefWidth(140);
 
-        ruleTable.getColumns().addAll(hostCol, catalogCol, nextCol, quizCol, srcCol, timeCol);
+        ruleTable.getColumns().setAll(java.util.List.of(hostCol, catalogCol, nextCol, quizCol, srcCol, timeCol));
         ruleTable.setPlaceholder(new Label("暂无已保存的站点规则。纯启发式规则已默认生效，遇到无法识别的网站可使用「点选」或「AI 兜底识别」。"));
         VBox.setVgrow(ruleTable, Priority.ALWAYS);
 
@@ -323,12 +328,8 @@ public class MainView {
 
         Button copyPairingKey = new Button("复制浏览器配对密钥");
         Label pairingStatus = new Label();
-        copyPairingKey.setOnAction(event -> {
-            ClipboardContent clipboard = new ClipboardContent();
-            clipboard.putString(configStore.getPairingKey());
-            boolean copied = Clipboard.getSystemClipboard().setContent(clipboard);
-            pairingStatus.setText(copied ? "请粘贴到浏览器扩展的配对设置" : "无法写入系统剪贴板");
-        });
+        copyPairingKey.setOnAction(event -> SetupGuide.copy(configStore.getPairingKey(), pairingStatus,
+                "请粘贴到浏览器扩展的配对设置"));
         gGrid.add(copyPairingKey, 0, 2);
         gGrid.add(pairingStatus, 1, 2);
 
@@ -376,8 +377,14 @@ public class MainView {
 
         Button testAiBtn = new Button("测试 API 连接");
         testAiBtn.setOnAction(e -> {
-            AppConfig temp = buildConfigSnapshot(portField, stallField, soundCheck, autoLocateCheck, autoResumeCheck,
+            AppConfig temp;
+            try {
+                temp = buildConfigSnapshot(portField, stallField, soundCheck, autoLocateCheck, autoResumeCheck,
                     aiEnabledCheck, aiQuizCheck, baseUrlField, apiKeyField, modelField);
+            } catch (IllegalArgumentException ex) {
+                testResultLabel.setText(ex.getMessage());
+                return;
+            }
             testAiBtn.setDisable(true);
             testResultLabel.setText("正在测试连接...");
             new Thread(() -> {
@@ -407,11 +414,11 @@ public class MainView {
                 wsPortLabel.setText("本地服务: ws://127.0.0.1:" + updated.getWsPort());
                 if (oldPort != updated.getWsPort()) {
                     monitorService.startServer();
-                    appendLog("WebSocket 端口已变更为 " + updated.getWsPort() + "，服务已重启（请在浏览器插件弹窗中同步修改端口）。");
+                    appendLog("WebSocket 端口已变更为 " + updated.getWsPort() + "，正在重启服务（请在浏览器插件弹窗中同步修改端口）。");
                 } else {
                     appendLog("设置已保存。配置文件目录: " + configStore.getDataDir());
                 }
-                testResultLabel.setText("设置已保存。");
+                testResultLabel.setText(oldPort == updated.getWsPort() ? "设置已保存。" : "已保存，请同步修改扩展端口。");
             } catch (Exception ex) {
                 testResultLabel.setText("保存失败: " + ex.getMessage());
             }
@@ -434,11 +441,16 @@ public class MainView {
             CheckBox aiEnabledCheck, CheckBox aiQuizCheck, TextField baseUrlField,
             PasswordField apiKeyField, TextField modelField) {
         AppConfig updated = new AppConfig();
-        int port = Integer.parseInt(portField.getText().trim());
+        int port, stall;
+        try {
+            port = Integer.parseInt(portField.getText().trim());
+            stall = Integer.parseInt(stallField.getText().trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("端口和卡顿阈值必须填写整数。");
+        }
         if (port < 1024 || port > 65535) {
             throw new IllegalArgumentException("端口必须在 1024 ~ 65535 之间");
         }
-        int stall = Integer.parseInt(stallField.getText().trim());
         if (stall < 3 || stall > 300) {
             throw new IllegalArgumentException("卡顿阈值建议在 3 ~ 300 秒之间");
         }
@@ -517,8 +529,16 @@ public class MainView {
     }
 
     private void bindServiceCallbacks() {
+        staleReport.setOnFinished(event -> resetMonitor());
+        monitorService.setStartupFailure(() -> Platform.runLater(() -> {
+            connBadge.setText("● 本地服务启动失败");
+            guide.serverFailed();
+        }));
         monitorService.setConnectionListener(connected -> Platform.runLater(() -> {
             connBadge.getStyleClass().removeAll("badge-online", "badge-offline");
+            this.connected = connected;
+            if (!connected) resetMonitor();
+            guide.update(connected, videoFound);
             if (connected) {
                 connBadge.setText("● 浏览器插件已连接");
                 connBadge.getStyleClass().add("badge-online");
@@ -534,7 +554,28 @@ public class MainView {
         monitorService.setRulesChangedListener(() -> Platform.runLater(this::refreshRulesTable));
     }
 
+    private void resetMonitor() {
+        staleReport.stop();
+        videoFound = false;
+        guide.update(connected, false);
+        pageTitleLabel.setText(connected ? "等待课程页面更新" : "浏览器扩展未连接");
+        pageHostLabel.setText(connected ? "请刷新课程页，或通过扩展绑定当前标签页。" : "请按「使用引导」完成配对。");
+        healthBadge.setText("待机中");
+        healthBadge.getStyleClass().setAll("label", "badge", "badge-idle");
+        videoProgressBar.setProgress(0);
+        timeLabel.setText("00:00 / 00:00");
+        catalogLabel.setText("目录状态：未识别");
+        nextBtnLabel.setText("下一集按钮：未识别");
+        setQuizBanner(null);
+    }
+
     private void updateStatusCard(PlaybackStatus st) {
+        if (!connected) return;
+        staleReport.playFromStart();
+        if (videoFound != st.isVideoFound()) {
+            videoFound = st.isVideoFound();
+            guide.update(true, videoFound);
+        }
         pageTitleLabel.setText(st.getTitle() != null && !st.getTitle().isBlank() ? st.getTitle() : "未命名页面");
         pageHostLabel.setText((st.getHost() != null ? st.getHost() : "") + (st.getUrl() != null ? "  |  " + st.getUrl() : ""));
 
@@ -603,6 +644,9 @@ public class MainView {
     private void appendLog(String msg) {
         String line = "[" + LocalTime.now().format(TIME_FMT) + "] " + msg + "\n";
         logArea.appendText(line);
+        if (logArea.getLength() > 100_000) {
+            logArea.deleteText(0, logArea.getLength() - 80_000);
+        }
     }
 
     private String formatSeconds(double sec) {

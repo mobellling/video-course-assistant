@@ -39,6 +39,12 @@ public class BridgeWebSocketServer extends WebSocketServer {
     private final SecretKeySpec pairingKey;
 
     private Consumer<Boolean> connectionListener;
+    private Runnable startupFailure;
+    private volatile boolean started;
+
+    public void setStartupFailure(Runnable listener) {
+        startupFailure = listener;
+    }
     private BiConsumer<WebSocket, WsMessage> messageListener;
     private Consumer<String> logListener;
 
@@ -140,11 +146,13 @@ public class BridgeWebSocketServer extends WebSocketServer {
 
     @Override
     public void onError(WebSocket conn, Exception ex) {
+        if (conn == null && !started && startupFailure != null) startupFailure.run();
         emitLog("WebSocket 异常: " + ex.getMessage());
     }
 
     @Override
     public void onStart() {
+        started = true;
         emitLog("本地联动服务已启动: ws://127.0.0.1:" + getPort());
     }
 

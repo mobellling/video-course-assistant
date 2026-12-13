@@ -360,3 +360,13 @@ test('video entrance resumes in its same-origin destination document only once',
   assert.equal(bridge.forwards[0].options.documentId, 'after');
   assert.equal(bridge.forwards[0].msg.payload.entryAlreadyOpened, true);
 });
+
+test('binding a browser settings page preserves the previous course', async () => {
+  const bridge = worker();
+  await bridge.pair();
+  bridge.setActiveTab({ id: 12, url: 'https://course.test/lesson' });
+  assert.equal((await bridge.popup('POPUP_PIN_CURRENT_TAB')).ok, true);
+  bridge.setActiveTab({ id: 13, url: 'chrome://extensions/' });
+  assert.equal((await bridge.popup('POPUP_PIN_CURRENT_TAB')).ok, false);
+  assert.equal((await bridge.popup('POPUP_GET_STATE')).manuallyPinnedTabId, 12);
+});

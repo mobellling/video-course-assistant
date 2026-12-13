@@ -25,9 +25,10 @@ public class MainApp extends Application {
 
         MainView mainView = new MainView(configStore, monitorService, aiSelectorService);
 
-        Scene scene = new Scene(mainView.getRoot(), 980, 700);
+        Scene scene = new Scene(mainView.getRoot(), 1000, 720);
         scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
 
+        primaryStage.getIcons().add(new javafx.scene.image.Image(getClass().getResource("/course.png").toExternalForm()));
         primaryStage.setTitle("课程视频自动切换助手 (Video Course Assistant)");
         primaryStage.setMinWidth(860);
         primaryStage.setMinHeight(620);

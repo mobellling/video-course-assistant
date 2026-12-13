@@ -405,12 +405,12 @@ async function handleRuntimeMessage(msg, sender) {
       }
       case 'POPUP_PIN_CURRENT_TAB': {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (!tab) return { ok: false };
+        const origin = httpOrigin(tab?.url);
+        if (!origin) return { ok: false };
         manuallyPinnedTabId = tab.id;
         monitoredTabId = tab.id;
         if (quizBinding) sendWs('QUIZ_BINDING_CLEARED');
-        const origin = httpOrigin(tab.url);
-        quizBinding = origin ? { tabId: tab.id, origin, id: crypto.randomUUID() } : null;
+        quizBinding = { tabId: tab.id, origin, id: crypto.randomUUID() };
         await Promise.all([chrome.storage.local.set({ manuallyPinnedTabId }),
           chrome.storage.session.set({ quizBinding })]);
         mergeAndReportTabState(tab.id);

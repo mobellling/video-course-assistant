@@ -1,0 +1,5 @@
+/.packaging/
+/release/
+/desktop-app/bin/
+/desktop-app/build/
+/desktop-app/.gradle/

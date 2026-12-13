@@ -10,6 +10,11 @@ function refresh(updateFields = true) {
         : res.paired ? `● 未连接 Java 桌面端 (端口 ${res.wsPort})` : '● 请先配对桌面端';
       statusBox.className = 'status offline';
     }
+    document.getElementById('guide').textContent = res.connected
+      ? '刷新课程页并播放视频，回到桌面「实时监控」查看进度。'
+      : !res.paired || res.pairingFailed
+        ? '在桌面「使用引导」复制密钥，粘贴到下方并点击「保存重连」。'
+        : '请保持桌面助手运行，核对两端端口，扩展会自动重连。';
     if (updateFields) {
       document.getElementById('portInput').value = res.wsPort;
       document.getElementById('pairingKey').placeholder = res.paired ? '已保存密钥，留空可保留' : '从桌面设置复制配对密钥';
@@ -27,11 +32,16 @@ function refresh(updateFields = true) {
 }
 
 document.getElementById('pinBtn').addEventListener('click', () => {
-  chrome.runtime.sendMessage({ type: 'POPUP_PIN_CURRENT_TAB' }, () => refresh());
+  chrome.runtime.sendMessage({ type: 'POPUP_PIN_CURRENT_TAB' }, (response) => {
+    document.getElementById('pinError').textContent = chrome.runtime.lastError || !response?.ok
+      ? '请先打开普通网页中的课程，再绑定当前标签页。' : '';
+    refresh(false);
+  });
 });
 
 document.getElementById('unpinBtn').addEventListener('click', () => {
-  chrome.runtime.sendMessage({ type: 'POPUP_UNPIN_TAB' }, () => refresh());
+  document.getElementById('pinError').textContent = '';
+  chrome.runtime.sendMessage({ type: 'POPUP_UNPIN_TAB' }, () => refresh(false));
 });
 
 document.getElementById('savePortBtn').addEventListener('click', () => {
