@@ -502,6 +502,9 @@
   let lastOpenedVideoEntryUrl;
   const VIDEO_ENTRY_NAMES = /^(?:(?:课程|学习|教学|授课|课件)?视频(?:课程|学习|教学|播放|讲解)?|(?:观看|打开|进入|切换到)(?:课程)?视频|课程录像|(?:(?:course|lecture) )?videos?|(?:watch(?: the)? video|video lessons?))$/i;
   const VIDEO_ENTRY_CONTROL = 'button, a[href], [role="tab"], [role="button"], [data-bs-toggle="tab"], [data-toggle="tab"]';
+  const CHAOXING_TABS = '#mainid .prev_ul > li[role="option"][id^="dct"]';
+  const isStudyPage = /(^|\.)chaoxing\.com$/i.test(location.hostname)
+    && location.pathname === '/mycourse/studentstudy';
 
   function videoEntryLink(control) {
     try {
@@ -533,6 +536,16 @@
       } catch {}
     }
     if (!allowHeuristics) return null;
+
+    if (isStudyPage) {
+      const tabs = Array.from(document.querySelectorAll(CHAOXING_TABS)).filter(isVisible);
+      if (tabs.length) {
+        const videos = tabs.filter(tab => VIDEO_ENTRY_NAMES.test(
+          normalizedText(tab.innerText || tab.title).replace(/^\d+\s*/, '')));
+        return videos.length === 1 && canOpenVideoEntry(videos[0])
+          ? { control: videos[0], saved: false } : null;
+      }
+    }
 
     const candidates = Array.from(document.querySelectorAll(VIDEO_ENTRY_CONTROL)).filter((control) =>
       canOpenVideoEntry(control) && VIDEO_ENTRY_NAMES.test(normalizedText(
@@ -710,22 +723,34 @@
 
   async function openVideoEntry(allowHeuristics, userInitiated) {
     if (!userInitiated && lastOpenedVideoEntryUrl === location.href) return false;
+    const pageUrl = location.href;
+    if (isStudyPage && allowHeuristics) {
+      // 章节内容通过异步请求填入，首份状态可能早于页签。
+      for (let i = 0; i < 20 && !document.querySelector(CHAOXING_TABS); i++) {
+        await sleep(200);
+        if (location.href !== pageUrl || detectQuizModal().detected || findPrimaryVideo()) return false;
+      }
+    }
     const match = findVideoEntry(allowHeuristics);
     if (!match) return false;
     const entry = match.control;
     const existingFrames = new Map(Array.from(document.querySelectorAll('iframe'))
       .filter(isVisible).map((frame) => [frame, frame.src]));
-    const pageUrl = location.href;
     const linkUrl = videoEntryLink(entry);
     const registered = await chrome.runtime.sendMessage({ type: 'VIDEO_ENTRY_OPENING', destination: linkUrl?.href,
       userInitiated, saved: match.saved });
     if (!registered?.ok) return false;
     let waitingForNavigation = false;
+    const cards = isStudyPage && document.querySelector('#mainid iframe#iframe');
+    let cardsLoaded = false;
+    const onCardsLoad = () => { cardsLoaded = true; };
     try {
-      if (location.href !== pageUrl || detectQuizModal().detected || !canOpenVideoEntry(entry)) return false;
+      if (location.href !== pageUrl || detectQuizModal().detected || !canOpenVideoEntry(entry)
+          || findVideoEntry(allowHeuristics)?.control !== entry) return false;
       const existingVideo = findPrimaryVideo();
       if (existingVideo) return await scrollAndPlayVideo(existingVideo);
       lastOpenedVideoEntryUrl = pageUrl;
+      if (cards) cards.addEventListener('load', onCardsLoad);
       entry.click();
 
       // SPA 切换可能异步挂载播放器，完整导航由后台在新文档继续。
@@ -733,7 +758,8 @@
         if (detectQuizModal().detected) return false;
         const video = findPrimaryVideo();
         if (video) return await scrollAndPlayVideo(video);
-        const player = findLargePlayerIframe((frame) => existingFrames.get(frame) !== frame.src);
+        const player = findLargePlayerIframe((frame) => frame === cards
+          ? cardsLoaded : existingFrames.get(frame) !== frame.src);
         if (player) {
           existingFrames.set(player, player.src);
           if (await playInIframe(player)) return true;
@@ -743,6 +769,7 @@
       waitingForNavigation = linkUrl && (linkUrl.pathname !== location.pathname || linkUrl.search !== location.search);
       return false;
     } finally {
+      if (cards) cards.removeEventListener('load', onCardsLoad);
       if (!waitingForNavigation) {
         chrome.runtime.sendMessage({ type: 'VIDEO_ENTRY_FINISHED' }, () => void chrome.runtime.lastError);
       }
@@ -768,6 +795,8 @@
 
       // 子帧可能刚刚加载，等待播放器挂载。
       if (!IS_TOP_FRAME) {
+        const cards = /(^|\.)chaoxing\.com$/i.test(location.hostname)
+          && /^\/(mooc-ans\/)?knowledge\/cards$/.test(location.pathname);
         for (let attempt = 0; attempt < 10; attempt++) {
           await sleep(250);
           if (detectQuizModal().detected) return;
@@ -775,6 +804,10 @@
           if (video) {
             await scrollAndPlayVideo(video);
             return;
+          }
+          if (cards) {
+            const players = Array.from(document.querySelectorAll('iframe[src*="/ananas/modules/video/"]')).filter(isVisible);
+            if (players.length === 1 && await playInIframe(players[0])) return;
           }
         }
         return;
@@ -831,12 +864,59 @@
 
   // ---- 6. 网页元素点选录制（0 AI 适配任意网站） ----
   let pickState = null;
+  const FLOW_CONTROL = VIDEO_ENTRY_CONTROL + ', [role="option"], [onclick], summary, input[type="button"]';
+
+  function flowLabel(el) {
+    return normalizedText(el.innerText || el.getAttribute('aria-label') || el.title
+      || (el.type === 'button' ? el.value : '')).replace(/^(\d+)\s+(?=视频$)/, '$1');
+  }
+
+  function executeFlowStep({ step, url }) {
+    const fail = (message, retry = false) => ({ ok: false, message, retry });
+    if (!IS_TOP_FRAME || url !== location.href || detectQuizModal().detected || pickState)
+      return fail('页面已变更、正在点选或出现答题窗口');
+    if (step.kind === 'scroll') {
+      const top = Number(step.target);
+      if (!Number.isInteger(top) || !top || Math.abs(top) > 5000) return fail('滚动距离无效');
+      window.scrollBy({ top, behavior: 'instant' });
+      return { ok: true };
+    }
+    const label = normalizedText(step.label).replace(/^(\d+)\s+(?=视频$)/, '$1');
+    if (!label) return fail('未设置按钮文字');
+    let el;
+    if (step.kind === 'point') {
+      const xy = step.target.split(',').map(Number);
+      if (xy.length !== 2 || !xy.every(n => n >= 0 && n < 100)) return fail('位置无效');
+      el = document.elementFromPoint(window.innerWidth * xy[0] / 100, window.innerHeight * xy[1] / 100)?.closest(FLOW_CONTROL);
+    } else if (step.kind === 'click') {
+      let matches;
+      try {
+        matches = Array.from(document.querySelectorAll(step.target))
+          .filter(node => isVisible(node) && flowLabel(node) === label);
+      } catch { return fail('CSS 选择器无效'); }
+      if (matches.length > 1) return fail('找到多个同名目标，请重新点选');
+      el = matches[0];
+    } else return fail('未知操作');
+    if (!el || !isVisible(el) || flowLabel(el) !== label) return fail('找不到匹配的按钮「' + label + '」', true);
+    if (!el.matches(FLOW_CONTROL) || isDisabled(el) || el.closest('form, dialog, [role="dialog"], [aria-modal="true"], [contenteditable="true"]')
+        || (el.form && ['submit','reset'].includes(el.type))
+        || /提交|支付|购买|删除|注销|退出|下单|submit|delete|purchase|checkout|sign out/i.test(label))
+      return fail('该控件不可操作或属于受保护区域');
+    const link = el.closest('a[href]');
+    if (link && (!videoEntryLink(el) || link.hasAttribute('download') || (link.target && link.target !== '_self')))
+      return fail('不能打开跨站链接、下载或新窗口');
+    if (el.matches('[aria-selected="true"], [role="option"].active, [role="tab"].active')) return { ok: true };
+    if (step.kind === 'click') el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    el.click();
+    return { ok: true };
+  }
 
   function startElementPicker(targetType) {
     stopElementPicker();
     if (!IS_TOP_FRAME && targetType !== 'video') return;
 
     const labelMap = {
+      flow: '流程按钮',
       video: '视频播放器',
       catalog: '课程目录中的任意一节',
       nextButton: '下一集按钮',
@@ -865,13 +945,19 @@
     const onClick = (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const target = targetType === 'videoEntry' ? e.target.closest(VIDEO_ENTRY_CONTROL) || e.target : e.target;
+      const target = targetType === 'flow' ? e.target.closest(FLOW_CONTROL)
+        : targetType === 'videoEntry' ? e.target.closest(VIDEO_ENTRY_CONTROL) || e.target : e.target;
+      if (!target || (targetType === 'flow' && !flowLabel(target))) {
+        tip.textContent = '请点选带文字或无障碍名称的按钮（Esc 取消）';
+        return;
+      }
       const selector = generateSelector(target, targetType === 'catalog');
       stopElementPicker();
       chrome.runtime.sendMessage({
         type: 'PICK_RESULT',
         payload: {
           host: location.hostname.toLowerCase(),
+          ...(targetType === 'flow' ? { label: flowLabel(target), page: location.origin + location.pathname } : {}),
           targetType,
           selector
         }
@@ -1008,6 +1094,9 @@
     if (msg.rulesByHost) rulesByHost = msg.rulesByHost;
 
     switch (msg.type) {
+      case 'FLOW_STEP':
+        sendResponse(executeFlowStep(msg.payload));
+        break;
       case 'SWITCH_NEXT':
         sendResponse(executeSwitchNext(msg.payload, msg.requestId));
         break;

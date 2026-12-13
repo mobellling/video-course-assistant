@@ -2,6 +2,7 @@ package com.coursehelper.config;
 
 import com.coursehelper.model.AppConfig;
 import com.coursehelper.model.SiteRule;
+import com.coursehelper.model.PageFlow;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -37,6 +38,8 @@ public class ConfigStore {
 
     private AppConfig config = new AppConfig();
     private final Map<String, SiteRule> rulesByHost = new ConcurrentHashMap<>();
+    private final Map<String, PageFlow> flows = new ConcurrentHashMap<>();
+    private boolean flowReadError;
 
     public ConfigStore() {
         this.dataDir = Paths.get(System.getProperty("user.home"), ".video-course-assistant");
@@ -48,6 +51,15 @@ public class ConfigStore {
     }
 
     private void loadAll() {
+        Path file = dataDir.resolve("flows.json");
+        if (Files.exists(file)) {
+            try {
+                for (PageFlow flow : mapper.readValue(file.toFile(), PageFlow[].class)) flows.put(flow.page(), flow);
+            } catch (IOException | RuntimeException ex) {
+                flows.clear();
+                flowReadError = true;
+            }
+        }
         try {
             if (Files.exists(configFile)) {
                 AppConfig loaded = mapper.readValue(configFile.toFile(), AppConfig.class);
@@ -120,6 +132,29 @@ public class ConfigStore {
 
     public List<SiteRule> getAllRules() {
         return new ArrayList<>(rulesByHost.values());
+    }
+
+    public List<String> flowPages() { return flows.keySet().stream().sorted().toList(); }
+
+    public PageFlow flowFor(String url) {
+        try { return flows.get(PageFlow.scope(url)); }
+        catch (IllegalArgumentException ex) { return null; }
+    }
+
+    public synchronized void updateFlow(String page, PageFlow flow) throws IOException {
+        if (flowReadError) throw new IOException("flows.json 无法读取，请先检查原文件");
+        var updated = new java.util.TreeMap<>(flows);
+        if (flow == null) updated.remove(page);
+        else updated.put(flow.page(), flow);
+        Path tmp = Files.createTempFile(dataDir, "flows", ".tmp");
+        try {
+            mapper.writeValue(tmp.toFile(), updated.values());
+            Files.move(tmp, dataDir.resolve("flows.json"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            if (flow == null) flows.remove(page);
+            else flows.put(flow.page(), flow);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 
     public Optional<SiteRule> getRule(String host) {

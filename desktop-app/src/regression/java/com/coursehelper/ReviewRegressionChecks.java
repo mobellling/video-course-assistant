@@ -5,6 +5,8 @@ import com.coursehelper.model.AppConfig;
 import com.coursehelper.model.PlaybackStatus;
 import com.coursehelper.model.QuizQuestion;
 import com.coursehelper.model.SiteRule;
+import com.coursehelper.model.PageFlow;
+import com.coursehelper.service.HtmlButtons;
 import com.coursehelper.service.AiSelectorService;
 import com.coursehelper.service.AlertService;
 import com.coursehelper.service.PlaybackMonitorService;
@@ -47,6 +49,7 @@ public class ReviewRegressionChecks {
         System.setProperty("user.home", home.toString());
         try {
             ConfigStore store = checkConfigAndRules();
+            checkFlow(store, home);
             checkQuizModelResponse();
             checkQuizConnectionsAndRetry(store);
             checkBridgeAndSwitching(store);
@@ -201,6 +204,23 @@ public class ReviewRegressionChecks {
         }
     }
 
+    private static void checkFlow(ConfigStore store, Path home) throws Exception {
+        Path html = home.resolve("page.html");
+        Files.writeString(html, "<script>throw 1</script><li role='option' id='dct2'>2视频</li>"
+                + "<button>展开</button><form><button>提交</button></form>");
+        var candidates = HtmlButtons.read(html.toFile());
+        check(candidates.size() == 2 && candidates.getFirst().target().equals("#dct2"), "HTML buttons");
+        var flow = new PageFlow("https://COURSE.test:443/study?secret=abc#x", true, true,
+                List.of(candidates.getFirst(), new PageFlow.Step("wait","1000",""),
+                        new PageFlow.Step("point","25.2,45","播放")));
+        store.updateFlow(flow.page(), flow);
+        check(flow.equals(new ConfigStore().flowFor("https://course.test/study?chapter=2")), "flow persistence");
+        check(store.flowFor("http://course.test/study") == null && store.flowFor("https://course.test/other") == null, "flow scope");
+        check(!Files.readString(store.getDataDir().resolve("flows.json")).contains("secret"), "URL query leaked");
+        store.updateFlow(flow.page(), null);
+        check(new ConfigStore().flowPages().isEmpty(), "flow deletion");
+    }
+
     private static ConfigStore checkConfigAndRules() throws Exception {
         ConfigStore store = new ConfigStore();
         var config = store.getConfig();
@@ -283,6 +303,25 @@ public class ReviewRegressionChecks {
                 Thread.sleep(6100);
                 first.send("STATUS_REPORT", status(11, true), null);
                 check(first.messages.poll(300, TimeUnit.MILLISECONDS) == null, "Success was followed by another switch");
+                store.getConfig().setAutoLocateAndPlay(true);
+                String page = "https://course.test/study";
+                store.updateFlow(page, new PageFlow(page, true, true, List.of(
+                        new PageFlow.Step("click", "#dct2", "2视频"), new PageFlow.Step("wait", "500", ""))));
+                for (int chapter = 1; chapter <= 2; chapter++) {
+                    var report = new HashMap<>(status(11, false));
+                    report.put("url", page + "?chapter=" + chapter);
+                    report.put("videoFound", false);
+                    report.put("quizBindingId", "bound");
+                    report.put("videoEntryAllowed", true);
+                    first.send("STATUS_REPORT", report, null);
+                    first.send("STATUS_REPORT", report, null);
+                    var payload = first.take("PAGE_FLOW").path("payload");
+                    check(payload.path("url").asText().equals(report.get("url"))
+                            && payload.path("quizBindingId").asText().equals("bound")
+                            && payload.at("/flow/steps/0/target").asText().equals("#dct2"), "Incorrect workflow dispatch");
+                }
+                check(first.messages.poll(300, TimeUnit.MILLISECONDS) == null, "Duplicate workflow");
+                System.out.println("PASS bound workflow dispatch across two chapters and repeated reports");
             }
             System.out.println("PASS origin and pairing checks, authenticated unicast, tail pause, and correlated retry");
         } finally {

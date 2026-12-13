@@ -290,7 +290,7 @@ test('quiz ignores an invisible control but keeps a hidden native input with a v
   assert.deepEqual(Array.from(context.inspectQuiz(modal).options, (choice) => choice.text), ['A', 'B']);
 });
 
-function videoEntryPage(labels, savedSelector) {
+function videoEntryPage(labels, savedSelector, study = false) {
   const events = [];
   let visible = false, receive, finish;
   const result = new Promise((resolve) => { finish = resolve; });
@@ -303,10 +303,15 @@ function videoEntryPage(labels, savedSelector) {
   const controls = labels.map((label) => ({ innerText: label, getAttribute: () => null,
     getBoundingClientRect: rect, closest: () => null, matches: () => false,
     click() { events.push(label); queueMicrotask(() => { visible = true; }); } }));
+  let scans = 0;
   const document = { title: '课程', getElementById: () => null,
+    querySelector(selector) {
+      return selector.includes('.prev_ul') && ++scans > 2 ? controls[0] : null;
+    },
     querySelectorAll(selector) {
       if (selector === 'video') return [video];
-      if (selector.startsWith('button, a[href]')) return controls;
+      if (study && selector === '#mainid .prev_ul > li[role="option"][id^="dct"]') return scans > 2 ? controls : [];
+      if (!study && selector.startsWith('button, a[href]')) return controls;
       if (savedSelector && selector === savedSelector) return [controls[0]];
       return [];
     } };
@@ -317,12 +322,108 @@ function videoEntryPage(labels, savedSelector) {
       if (msg.type === 'ACTION_RESULT') finish(msg.payload);
     }
   } };
-  const location = new URL('https://course.test/study');
+  const location = new URL(study ? 'https://mooc1.chaoxing.com/mycourse/studentstudy' : 'https://course.test/study');
   const context = vm.createContext({ window, location, URL, document, chrome, crypto: { randomUUID },
     setInterval() {}, setTimeout: (fn) => queueMicrotask(fn), MutationObserver: class {} });
   vm.runInContext(source('content.js'), context);
-  return { events, async locate(payload) { receive({ type: 'LOCATE_AND_PLAY', payload }, {}, () => {}); return result; } };
+  return { events, controls, document, window,
+    step(step) {
+      let result;
+      receive({ type: 'FLOW_STEP', payload: { step, url: location.href } }, {}, value => { result = value; });
+      return result;
+    },
+    async locate(payload) { receive({ type: 'LOCATE_AND_PLAY', payload }, {}, () => {}); return result; } };
 }
+
+test('custom steps check viewport position, exact text and uniqueness before clicking', () => {
+  const page = videoEntryPage(['2视频', '提交']);
+  page.window.innerWidth = 1000;
+  page.document.elementFromPoint = (x,y) => {
+    assert.deepEqual([x,y], [250,400]);
+    return { closest: () => page.controls[0] };
+  };
+  for (const el of page.controls) {
+    el.matches = selector => selector.startsWith('button,');
+    el.scrollIntoView = () => {};
+  }
+  const point = { kind: 'point', target: '25,50', label: '2 视频' };
+  assert.equal(page.step(point).ok, true);
+  assert.equal(page.step({ ...point, label: '播放' }).ok, false);
+  const click = { kind: 'click', target: 'button, a[href]', label: '2视频' };
+  assert.equal(page.step(click).ok, true);
+  assert.equal(page.step({ ...click, label: '提交' }).ok, false);
+  page.controls[1].innerText = '2视频';
+  assert.equal(page.step(click).ok, false);
+  assert.deepEqual(page.events, ['2视频', '2视频']);
+});
+
+test('page flow runs in order on the bound document only and stops when unbound', async () => {
+  const bridge = worker();
+  await bridge.pair();
+  const top = bridge.pos(1, 0, 'top');
+  bridge.live.set(1, [{ ...top, url: top.tab.url }]);
+  bridge.setActiveTab(top.tab);
+  await bridge.popup('POPUP_PIN_CURRENT_TAB');
+  await bridge.report(top);
+  const flow = { page: top.tab.url, play: true, steps: [
+    { kind: 'scroll', target: '300' }, { kind: 'click', target: '#dct2', label: '2视频' }
+  ] };
+  const target = { ...bridge.status(), operation: 'run', flow };
+  const run = (changes) => bridge.command({ ...target, ...changes }, 'run', 'PAGE_FLOW');
+  await run({ quizBindingId: 'bad' });
+  await run({ documentId: 'old' });
+  await run({ flow: { ...flow, page: 'https://course.test/other' } });
+  assert.equal(bridge.forwards.length, 0);
+  await run();
+  assert.equal(bridge.result().payload.ok, true);
+  assert.deepEqual(bridge.forwards.map(f => f.msg.payload.step?.kind || f.msg.type), ['scroll', 'click', 'LOCATE_AND_PLAY']);
+  assert.ok(bridge.forwards.every(f => f.options.documentId === 'top'));
+  const send = bridge.chrome.tabs.sendMessage;
+  bridge.chrome.tabs.sendMessage = async (...args) => {
+    await bridge.popup('POPUP_UNPIN_TAB');
+    return send(...args);
+  };
+  await run();
+  assert.equal(bridge.result().payload.ok, false);
+  assert.equal(bridge.forwards.length, 4);
+});
+
+test('Chaoxing waits for chapter options and selects video by label, independent of position', async () => {
+  for (const labels of [['1PPT', '2视频'], ['1 PPT', '2章节测试', '3 视频']]) {
+    const course = videoEntryPage(labels, null, true);
+    assert.equal((await course.locate({ allowVideoEntry: true })).ok, true);
+    assert.deepEqual(course.events, [labels.at(-1), 'play']);
+  }
+});
+
+test('Chaoxing skips active, ambiguous and unrelated options', async () => {
+  for (const labels of [['1PPT', '2视频'], ['1视频', '2视频'], ['1PPT', '2视频测试']]) {
+    const course = videoEntryPage(labels, null, true);
+    if (labels.join() === '1PPT,2视频') course.controls[1].matches = sel => sel.includes('.active');
+    assert.equal((await course.locate({ allowVideoEntry: true })).ok, false);
+    assert.deepEqual(course.events, []);
+  }
+});
+
+test('Chaoxing cards can only forward to their own active video frame', async () => {
+  const bridge = worker();
+  await bridge.pair();
+  const cards = bridge.pos(1, 1, 'cards');
+  const base = 'https://mooc1.chaoxing.com';
+  cards.tab.url = base + '/mycourse/studentstudy';
+  const video = { documentId: 'video', parentDocumentId: 'cards', documentLifecycle: 'active',
+    url: base + '/ananas/modules/video/index.html' };
+  bridge.live.set(1, [{ documentId: 'cards', parentFrameId: 0, documentLifecycle: 'active',
+    url: base + '/mooc-ans/knowledge/cards?num=1' }, video]);
+  const send = () => bridge.runtime({ type: 'IFRAME_PLAYER_SCROLLED', documentId: 'video' }, cards);
+  assert.equal((await send()).ok, true);
+  video.parentDocumentId = 'other';
+  assert.equal((await send()).ok, false);
+  video.parentDocumentId = 'cards';
+  video.url = base + '/ananas/modules/pdf/index.html';
+  assert.equal((await send()).ok, false);
+  assert.deepEqual(bridge.forwards.map(({ options }) => options.documentId), ['video']);
+});
 
 test('locate opens the unique video tab and waits for a formerly hidden player', async () => {
   const course = videoEntryPage(['资料下载', '课程视频']);

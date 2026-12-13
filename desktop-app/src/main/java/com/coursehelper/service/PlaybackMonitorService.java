@@ -5,6 +5,7 @@ import com.coursehelper.model.AppConfig;
 import com.coursehelper.model.PlaybackStatus;
 import com.coursehelper.model.QuizQuestion;
 import com.coursehelper.model.SiteRule;
+import com.coursehelper.model.PageFlow;
 import com.coursehelper.model.WsMessage;
 import com.coursehelper.server.BridgeWebSocketServer;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -99,6 +100,8 @@ public class PlaybackMonitorService {
     }
     private Consumer<String> quizBannerListener;
     private Runnable rulesChangedListener;
+    private volatile Consumer<JsonNode> flowListener;
+    public void setFlowListener(Consumer<JsonNode> listener) { flowListener = listener; }
 
     public PlaybackMonitorService(ConfigStore configStore, AlertService alertService, AiSelectorService aiSelectorService) {
         this.configStore = configStore;
@@ -182,12 +185,17 @@ public class PlaybackMonitorService {
         switch (type) {
             case "STATUS_REPORT" -> handleStatusReport(conn, payload);
             case "QUIZ_BINDING_CLEARED" -> clearQuizBinding(conn);
-            case "PICK_RESULT" -> handlePickResult(payload);
+            case "PICK_RESULT" -> {
+                if ("flow".equals(payload.path("targetType").asText())) {
+                    if (flowListener != null) flowListener.accept(payload);
+                } else handlePickResult(payload);
+            }
             case "DOM_SNAPSHOT_FOR_AI" -> handleDomSnapshotForAi(payload);
             case "ACTION_RESULT" -> {
                 String action = payload != null ? payload.path("action").asText("") : "";
                 boolean ok = payload != null && payload.path("ok").asBoolean(false);
                 String detail = payload != null ? payload.path("message").asText("") : "";
+                if ("PAGE_FLOW".equals(action) && flowListener != null) flowListener.accept(payload);
                 if ("SWITCH_NEXT".equals(action) && msg.getRequestId() != null) {
                     handleSwitchResult(conn, msg.getRequestId(), ok, payload.path("retryable").asBoolean(false));
                 }
@@ -410,6 +418,12 @@ public class PlaybackMonitorService {
             return;
         }
         lastAutoLocateKey = key;
+        PageFlow flow = configStore.flowFor(status.getUrl());
+        if (flow != null && flow.automatic() && status.getQuizBindingId() != null) {
+            emitLog("自动运行网页流程 " + flow.page());
+            sendTargeted(conn, "PAGE_FLOW", flowPayload(status, "run", flow));
+            return;
+        }
         emitLog(reasonLog);
         sendTargeted(conn, "LOCATE_AND_PLAY", targetPayload(status));
     }
@@ -588,6 +602,20 @@ public class PlaybackMonitorService {
         } else {
             emitLog("无法确定已配对的浏览器，未执行查找播放。");
         }
+    }
+
+    private Map<String, Object> flowPayload(PlaybackStatus status, String operation, PageFlow flow) {
+        var target = targetPayload(status);
+        target.put("operation", operation);
+        target.put("quizBindingId", status.getQuizBindingId());
+        target.put("flow", flow);
+        return target;
+    }
+
+    public synchronized boolean sendFlow(String operation, String page, PageFlow flow) {
+        if (!isLatestConnectionPaired() || latestStatus.getQuizBindingId() == null) return false;
+        if (!operation.equals("stop") && !PageFlow.scope(latestStatus.getUrl()).equals(page)) return false;
+        return sendTargeted(latestConnection, "PAGE_FLOW", flowPayload(latestStatus, operation, flow));
     }
 
     public void sendStartPick(String targetType) {

@@ -112,8 +112,80 @@ function updateBadge() {
   chrome.action.setBadgeBackgroundColor({ color: connected ? '#16a34a' : '#64748b' });
 }
 
+const runningFlows = new Map();
+
+async function runPageFlow(target, socket) {
+  const { tabId, documentId, operation, flow, url, quizBindingId } = target;
+  const bound = () => connected && ws === socket && quizBindingId && bindingFor(tabId, url)?.id === quizBindingId;
+  if (!bound() || !documentId) throw Error('请重新绑定课程标签页');
+  if (operation === 'stop') {
+    runningFlows.delete(tabId);
+    return '已停止后续步骤';
+  }
+  const previous = runningFlows.get(tabId);
+  if (previous?.documentId === documentId && previous.url === url && previous.binding === quizBindingId)
+    throw Error('已有流程在执行');
+  const token = { documentId, url, binding: quizBindingId };
+  runningFlows.set(tabId, token);
+  const check = async () => {
+    const frames = await chrome.webNavigation.getAllFrames({ tabId });
+    if (!bound() || runningFlows.get(tabId) !== token
+        || !frames?.some(f => f.frameId === 0 && f.documentId === documentId && f.url === url && f.documentLifecycle === 'active'))
+      throw Error('流程已取消或页面已变更');
+    if (currentFrames(tabId, frames).some(f => f.quizDetected)) throw Error('发现答题窗口，流程已停止');
+  };
+  try {
+    await check();
+    if (operation === 'pick') {
+      await chrome.tabs.sendMessage(tabId, { type: 'START_PICK', payload: { targetType: 'flow' } }, { documentId });
+      return '请在浏览器中点选按钮，Esc 取消';
+    }
+    const page = new URL(url);
+    if (operation !== 'run' || flow?.page !== page.origin + page.pathname
+        || !Array.isArray(flow.steps) || !flow.steps.length || flow.steps.length > 30) throw Error('流程与当前页面不匹配');
+    for (const [index, step] of flow.steps.entries()) {
+      const prefix = '第 ' + (index + 1) + ' 步';
+      await check();
+      if (step.kind === 'wait') {
+        const ms = Number(step.target);
+        if (!Number.isInteger(ms) || ms < 100 || ms > 15000) throw Error(prefix + '等待时间无效');
+        await new Promise(resolve => setTimeout(resolve, ms));
+        continue;
+      }
+      let result;
+      for (let attempt = 0; attempt < 13; attempt++) {
+        if (attempt) {
+          await new Promise(resolve => setTimeout(resolve, 250));
+          await check();
+        }
+        result = await chrome.tabs.sendMessage(tabId, { type: 'FLOW_STEP', payload: { step, url } }, { documentId });
+        if (!result?.retry) break;
+      }
+      if (!result?.ok) throw Error(prefix + '停止，' + (result?.message || '请重新加载扩展和网页'));
+    }
+    await check();
+    if (flow.play) {
+      const video = currentFrames(tabId).find(f => f.documentId === tabFrameStates.get(tabId)?.videoDocumentId && f.videoFound);
+      await chrome.tabs.sendMessage(tabId, { type: 'LOCATE_AND_PLAY', payload: { entryAlreadyOpened: true }, rulesByHost },
+        { documentId: video?.documentId || documentId });
+    }
+    return flow.steps.length + ' 步已完成' + (flow.play ? '，已请求查找并播放' : '');
+  } finally {
+    if (runningFlows.get(tabId) === token) runningFlows.delete(tabId);
+  }
+}
+
 async function handleDesktopCommand(msg, socket) {
   const { type, payload, requestId } = msg || {};
+  if (type === 'PAGE_FLOW') {
+    try {
+      const message = await runPageFlow(payload, socket);
+      sendWs('ACTION_RESULT', { action: type, ok: true, message }, requestId, socket);
+    } catch (error) {
+      sendWs('ACTION_RESULT', { action: type, ok: false, message: error.message }, requestId, socket);
+    }
+    return;
+  }
   if (type === 'SYNC_RULES') {
     rulesByHost = Object.fromEntries((payload?.rules || [])
       .filter((rule) => rule?.host)
@@ -459,6 +531,9 @@ async function handleRuntimeMessage(msg, sender) {
     const entry = getTabEntry(tabId);
     const committedDocument = entry.committedDocuments.get(sender.frameId);
     if (committedDocument && committedDocument !== sender.documentId) return;
+    const active = runningFlows.get(tabId);
+    if (active && (msg.payload.quizDetected || (sender.frameId === 0 && msg.payload.url !== active.url)))
+      runningFlows.delete(tabId);
     const previous = entry.frames.get(sender.frameId);
     if (sender.frameId === 0 && previous && previous.documentId !== sender.documentId) {
       entry.frames.clear();
@@ -488,11 +563,22 @@ async function handleRuntimeMessage(msg, sender) {
   } else if (msg.type === 'ACTION_RESULT') {
     sendWs('ACTION_RESULT', msg.payload);
   } else if (msg.type === 'IFRAME_PLAYER_SCROLLED') {
-    if (sender.frameId !== 0 || typeof msg.documentId !== 'string') return;
+    if (!sender.documentId || typeof msg.documentId !== 'string') return;
     const liveFrames = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => []);
     const player = liveFrames?.find((frame) => frame.documentId === msg.documentId
       && frame.documentLifecycle === 'active' && frame.parentDocumentId === sender.documentId);
     if (!player) return { ok: false };
+    if (sender.frameId !== 0) {
+      // 超星章节的外层课件和内层播放器各占一个文档，只允许这一层接续。
+      const cards = liveFrames.find(frame => frame.documentId === sender.documentId
+        && frame.parentFrameId === 0 && frame.documentLifecycle === 'active');
+      const site = /^https:\/\/([\w-]+\.)*chaoxing\.com\//i;
+      if (!site.test(sender.tab.url) || !site.test(cards?.url) || !site.test(player.url)
+          || new URL(sender.tab.url).pathname !== '/mycourse/studentstudy'
+          || !/^\/(mooc-ans\/)?knowledge\/cards$/.test(new URL(cards.url).pathname)
+          || !new URL(player.url).pathname.startsWith('/ananas/modules/video/')
+          || currentFrames(tabId).some(frame => frame.quizDetected)) return { ok: false };
+    }
     return chrome.tabs.sendMessage(tabId, { type: 'LOCATE_AND_PLAY', payload: {}, rulesByHost },
       { documentId: player.documentId }).then(() => ({ ok: true }), () => ({ ok: false }));
   }
@@ -508,6 +594,7 @@ function getTabEntry(tabId) {
 }
 
 function forgetTab(tabId) {
+  runningFlows.delete(tabId);
   tabFrameStates.delete(tabId);
   if (monitoredTabId === tabId) monitoredTabId = null;
   if (manuallyPinnedTabId === tabId) {
@@ -534,6 +621,7 @@ chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, documentId, docu
   if (documentLifecycle !== 'active') return;
   const entry = getTabEntry(tabId);
   if (frameId === 0) {
+    runningFlows.delete(tabId);
     entry.frames.clear();
     entry.committedDocuments.clear();
     if (url) void ready.then(() => {

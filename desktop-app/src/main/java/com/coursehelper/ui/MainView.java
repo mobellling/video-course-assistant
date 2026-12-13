@@ -91,7 +91,8 @@ public class MainView {
         Tab settingsTab = new Tab("AI API 与设置", buildSettingsTab());
 
         guide = new SetupGuide(configStore, () -> tabPane.getSelectionModel().select(monitorTab));
-        tabPane.getTabs().addAll(new Tab("使用引导", guide), monitorTab, rulesTab, settingsTab);
+        Tab flows = new Tab("网页流程", new FlowEditor(configStore, monitorService));
+        tabPane.getTabs().addAll(new Tab("使用引导", guide), monitorTab, flows, rulesTab, settingsTab);
         root.setCenter(tabPane);
     }
 
